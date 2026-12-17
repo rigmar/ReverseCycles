@@ -25,6 +25,5 @@ Repository = "https://github.com/rigmar/ReverseCycles"
 [project.scripts]
 reverse-cycles = "reverse_cycles.__main__:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
-namespaces = false
+[tool.setuptools]
+include-package-data = false
