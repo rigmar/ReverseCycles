@@ -1,76 +1,201 @@
 # Reverse Cycles
 
-Reverse Cycles coordinates analysis and independent review of functions in
-an IDA Pro database. It runs with
-[IDA MCP Extended](https://github.com/rigmar/ida-mcp-extended).
+> Reverse Cycles is a **prototype under active development**.
 
-The analyst records findings in the database through names, types, and other
-edits. The auditor inspects the resulting code and can send specific issues
-back to the analyst. When later edits affect an accepted function, Reverse
-Cycles can return it for reassessment.
+**An analyst edits the IDA database. A second agent opens the function and checks what the analyst actually left behind.**
 
-## Get started
+A model can explain what a function does and still leave you with `a1`, `v7`
+and a dozen unnamed fields. The auditor can send the function back for
+specific corrections. A later change to a type or a callee can bring an
+accepted function back for another pass.
 
-Use Python 3.11 or newer and an IDA installation with a decompiler for the
-target architecture. Install the `idapro` package supplied by Hex-Rays in the
-same environment. The reference setup is Windows, Python 3.13 and IDA Pro 9.4 SP1.
+Built on [IDA MCP Extended](https://github.com/rigmar/ida-mcp-extended).
+Run a single function or a list of entry points through Codex App Server or
+a Codex chat with subagents.
 
-Install both wheels together. From adjacent source checkouts, run
-`python -m pip install ./ida-mcp-extended ./ReverseCycles` instead.
+[First run](#first-run) · [Chat mode](#chat-mode) · [Multiple functions](#multiple-functions) · [Resuming work](#resuming-work)
 
-```console
-python -m pip install ./ida_mcp_extended-0.1.0-py3-none-any.whl ./reverse_cycles-0.1.0-py3-none-any.whl
+## One review cycle
+
+```mermaid
+flowchart LR
+    A[Analyst] -->|updates| B[(Working IDB)]
+    B -->|fresh decompilation| C[Auditor]
+    C -->|needs_work| A
+    C -->|ready| D[Accepted]
+    D -->|affected by a later edit| A
 ```
 
-Use a working copy of the database. Cycles saves edits and analysis results
-to that file. Keep a separate private workspace for each job. Cycles starts
-its own Extended broker, so stop any standalone broker before launching it.
-Review the [IDA profile setup](https://github.com/rigmar/ida-mcp-extended#field-references)
-before starting the job.
+The **analyst** investigates the function, applies names and types, then
+rereads the result. Sometimes applying a type exposes a mistake in the
+original interpretation. That is part of the investigation.
 
-### Run with Codex App Server
+The **auditor** gets the current function before seeing the analyst's
+explanation. It records an independent observation, then compares the two
+accounts and checks the IDB. If something is missing, it returns the location
+and the problem to the analyst. The auditor cannot edit the database.
 
-Use an authenticated `codex` executable on PATH. The host can start and resume
-model threads, approve the assigned role's MCP operations and consume model
-usage. Start with one turn on a function whose entry RVA you know.
+The **lead analyst** handles conflicts. It can suggest a way forward or make a
+targeted edit. The affected work still goes through analysis and review.
 
-```console
-reverse-cycles --workspace ./job --idb ./working.i64 --rva 0x1000 --goal "Document the function in the IDB" --turns 1
-reverse-cycles --workspace ./job
+### What gets sent back?
+
+In a controlled run on a small 64-bit sample, we deliberately removed the
+name of an argument from a previously accepted function.
+
+```diff
+- __int64 __fastcall add_one(int a1)
++ __int64 __fastcall add_one(int value)
 ```
 
-The second command continues the job without a turn limit. Reuse the same
-Codex profile. Set `REVERSE_CYCLES_MODEL` to request a specific model.
-By default the host uses the configured Codex model. The default reasoning
-effort is `low`, configurable with `REVERSE_CYCLES_EFFORT`.
+1. The auditor saw `a1` in the decompilation. It returned `needs_work` for the
+   missing name and explained why `int` was appropriate.
+2. The original analyst resumed and restored `value` in the prototype.
+3. The auditor checked the new decompilation and returned `ready`.
+   Reopening the IDB confirmed that the prototype contained `int value`.
 
-### Run from a Codex chat
+Automated checks flag default names, missing prototypes and uses of placeholder
+fields. The auditor must consider each item. A basic type can be correct, and
+an empty list cannot establish that a function is understood.
+
+## Why an accepted function can come back
+
+Suppose you reviewed a caller yesterday. Today another analyst changes the
+callee's return type from an integer to a pointer. The caller's instructions
+are identical, but the meaning of its next operation may have changed.
+
+At acceptance, Cycles saves a compact snapshot of the function's known uses
+of calls, types, fields and globals. As later edits are applied, Cycles
+compares their effects with those snapshots. A change to a type can also
+trigger fresh decompilation to look for newly visible uses.
+
+The analyst gets the affected function and the reasons for revisiting it.
+Several changes can lead to one assignment. A fresh auditor reviews the new
+result. Coverage depends on what IDA and Hex-Rays can resolve. A `ready`
+verdict records the reviewer's judgment at that point in the investigation.
+
+## First run
+
+Use **a working copy of an existing .i64 database**. Cycles saves changes to
+that file. Model turns consume Codex usage.
+
+You need Python 3.11 or newer, a licensed IDA installation, a decompiler for
+the target processor and the `idapro` package supplied with IDA. Install it
+in the Python environment that will run Cycles. The reference setup is
+Windows, Python 3.13 and IDA Pro 9.4 SP1.
+
+### 1. Install both projects
+
+Check out [IDA MCP Extended](https://github.com/rigmar/ida-mcp-extended)
+and Reverse Cycles side by side. From their parent directory, with your
+virtual environment active, run this once.
 
 ```console
-reverse-cycles --chat --workspace ./chat-job --idb ./working.i64 --rva 0x1000 --goal "Document the function in the IDB"
+python -m pip install ./ida-mcp-extended ./ReverseCycles
+reverse-cycles --help
 ```
 
-Connect the orchestrator chat to `http://127.0.0.1:8765/mcp` as `reverse_cycles`
-using Streamable HTTP. This mode requires Codex to supply session and thread
-IDs in call metadata. The parent calls `work_context()` and starts or resumes
-the indicated child with the supplied prompt. Wait for the child before asking
-for the next assignment. The analyst, auditor and lead each work in a separate
-context. To restart the host, use `reverse-cycles --chat --workspace ./chat-job`.
+Cycles starts its own Extended broker. Stop any standalone broker before
+launching it. Review the [field reference settings](https://github.com/rigmar/ida-mcp-extended#field-references)
+before starting IDA.
 
-### Work through a list
+### 2. Try one model turn
 
-Replace `--rva` with `--plan plan.json` to supply an ordered list of candidates.
-Choose a count of distinct accepted bodies. Keep excluded RVAs out of the list.
+For this mode, put an authenticated `codex` executable on PATH. The host starts
+Codex App Server, creates or resumes the role's thread and approves the MCP
+tools assigned to that role.
+
+Put your working copy at `./working.i64` or change `--idb` below. Choose a new
+workspace and replace `0x1000` with a function entry RVA (the address in IDA
+minus the image base).
+
+```console
+reverse-cycles --workspace ./job --idb ./working.i64 --rva 0x1000 --goal "Identify the inputs and record their roles in the IDB" --turns 1
+```
+
+Read the returned `phase`. One turn can end with the function waiting for an
+auditor. A complete review usually takes several turns.
+
+### 3. Continue one turn at a time
+
+```console
+reverse-cycles --workspace ./job --turns 1
+```
+
+Omitting `--turns` lets the host continue until the job finishes or stops.
+The default model comes from your Codex profile. Set `REVERSE_CYCLES_MODEL`
+to request a specific model or `REVERSE_CYCLES_EFFORT` to change the default
+reasoning effort of `low`.
+
+## Chat mode
+
+In this mode you can follow the handoffs in a Codex chat. The parent chat
+dispatches work to the analyst, auditor and lead as separate subagents.
+The client must send `sessionId` and `threadId` with MCP
+calls and support starting and resuming child threads.
+
+Configure this endpoint as `reverse_cycles` in the client's `config.toml`. If
+you use standalone Extended on the same port, disable its client entry first.
+
+```toml
+[mcp_servers.reverse_cycles]
+url = "http://127.0.0.1:8765/mcp"
+```
+
+Start the host for a new job and leave it running.
+
+```console
+reverse-cycles --chat --workspace ./chat-job --idb ./working.i64 --rva 0x1000 --goal "Identify the inputs and record their roles in the IDB"
+```
+
+Open a Codex chat with the server connected. Give the parent this instruction.
+
+> Call `reverse_cycles.work_context()`. On `spawn`, start a fresh child using
+> the supplied agent name, message, effort and model if present. Use
+> `fork_turns="none"`. On `continue`, resume the indicated child with
+> the supplied message. Wait for the child,
+> then call `work_context()` again. Report the final status or obstacle.
+> Delegate lead assignments the same way.
+
+## Multiple functions
+
+Replace `--rva 0x1000` with `--plan plan.json` when starting a new job.
+For example, ask for two distinct accepted function bodies from three
+candidates, with a previously reviewed entry excluded.
+
+<details>
+<summary>Show example <code>plan.json</code></summary>
 
 ```json
-{"count":2,"candidates":["0x1000","0x1100","0x1200"],"excluded":["0x1300"]}
+{
+  "count": 2,
+  "candidates": ["0x1000", "0x1100", "0x1200"],
+  "excluded": ["0x1300"]
+}
 ```
 
-The analyst applies edits with `cycle_apply`. The auditor records an independent
-observation, compares the findings and either accepts the result or returns
-specific issues. A lead analyst can resolve conflicts. A job marked
-`interrupted` needs investigation before retrying a write. Keep `work.db`
-together with its working database for subsequent turns.
+</details>
+
+Use actual entry RVAs. Keep the candidate and exclusion lists disjoint.
+The status reports `ready_bodies` and `requested_bodies`.
+
+## Resuming work
+
+Keep the same workspace, working IDB path and Codex profile. The IDB holds
+the analysis. The workspace's `work.db` tracks assignments, decisions and
+dependencies. Codex retains the participants' conversation histories.
+
+| Situation | What to do |
+| --- | --- |
+| The turn limit was reached | Run the [one-turn continuation](#3-continue-one-turn-at-a-time) again. |
+| The chat host was stopped | Run `reverse-cycles --chat --workspace ./chat-job` and call `work_context()` from the original parent chat. |
+| `needs_work` | The analyst receives the findings on its next turn. |
+| `blocked` or `unavailable` | Inspect the reported obstacle before resuming the job. |
+| `interrupted` | Check the working IDB and request history before retrying any write. |
+| `ready` | Open the working IDB to inspect the accepted result. |
+
+If you prefer to direct each edit yourself, use
+[IDA MCP Extended](https://github.com/rigmar/ida-mcp-extended) on its own.
 
 ## License
 
