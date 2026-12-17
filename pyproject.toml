@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "reverse-cycles"
+version = "0.1.0"
+description = "Analysis and independent review of IDA databases with IDA MCP Extended"
+readme = "README.md"
+requires-python = ">=3.11"
+authors = [{name = "rigmar"}]
+license = "LicenseRef-Rigmar-Source-Available-1.0"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = [
+    "ida-mcp-extended==0.1.0",
+    "httpx>=0.28,<1",
+    "mcp==1.28.0",
+    "starlette>=0.48,<2",
+    "uvicorn>=0.23,<1",
+]
+
+[project.urls]
+Repository = "https://github.com/rigmar/ReverseCycles"
+
+[project.scripts]
+reverse-cycles = "reverse_cycles.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+namespaces = false
